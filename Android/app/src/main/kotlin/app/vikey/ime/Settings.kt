@@ -21,7 +21,6 @@ object Settings {
     const val SUGGESTIONS = "Suggestions"
     const val AUTO_CORRECT = "AutoCorrect"
     const val OTP_FROM_SMS = "OtpFromSms"
-    const val PERSONAL_LEARNING = "PersonalLearning"
     const val AUTO_CHECK_UPDATES = "AutoCheckUpdates"
     const val LAST_UPDATE_CHECK_MS = "LastUpdateCheckMs"
     const val LANGUAGE = "Language"
@@ -34,7 +33,7 @@ object Settings {
         AUTO_SWITCH to true, PAUSE_AFTER_MANUAL to true, MODERN_ORTHOGRAPHY to true, SPELLING to true,
         RESTORE_IF_INVALID to true, ENGLISH_FOR_WEB_FIELDS to true, AUTO_CAPITALIZE to true, DOUBLE_SPACE_PERIOD to true,
         HAPTICS to true, DIAGNOSTICS to false, SUGGESTIONS to true, AUTO_CORRECT to true,
-        OTP_FROM_SMS to false, PERSONAL_LEARNING to true, AUTO_CHECK_UPDATES to true,
+        OTP_FROM_SMS to false, AUTO_CHECK_UPDATES to true,
     )
 
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("vikey", Context.MODE_PRIVATE)

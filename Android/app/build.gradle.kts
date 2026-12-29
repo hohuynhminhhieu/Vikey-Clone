@@ -9,7 +9,7 @@ plugins {
 // One version for every platform: project.yml's MARKETING_VERSION. Android versionCode = version * 10 + a rebuild digit
 // (1.0.31 -> 100310; -PandroidRebuild=1 -> 100311): Google Play never takes the same versionCode twice, so a fixed
 // build of the same version needs its own. (1.0.31 was 10031 under the old scheme; every new code is higher.)
-val marketingVersion: String = "1.0.37"
+val marketingVersion: String = "1.0.38"
 val versionCodeFromVersion: Int = marketingVersion.split('.').let { (it[0].toInt() * 10000) + (it[1].toInt() * 100) + it[2].toInt() } * 10 +
     ((project.findProperty("androidRebuild") as String?)?.toInt() ?: 0)
 

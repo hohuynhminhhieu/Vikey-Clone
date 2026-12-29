@@ -57,10 +57,8 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
     private var webFieldsEnglish = true; private var autoCapitalize = true; private var doubleSpacePeriod = true; private var haptics = true
     private var suggestionsOn = true; private var autoCorrectOn = true
     private var otpOn = false; private var otpCell = -1
-    private var personalOn = true
     private var inputType = 0; private var imeOptions = 0
     private var actionId = 0; private var actionLabel: String? = null
-    private var lastTypedRawForUndo = ""
     private var fieldKind = KeyboardView.Field.DEFAULT
     private val handler = Handler(Looper.getMainLooper())
     private val ic: InputConnection? get() = currentInputConnection
@@ -83,7 +81,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         nudges = Nudges(NudgePrefs(Settings.prefs(this)))
         // the suggestion models: only remembered here; nothing is read until the keyboard is up (SuggestLM.warmUp, D64)
         SuggestLM.install(this)
-        PersonalLM.install(this)
         OtpStore.onChange = { handler.post { if (::keyboard.isInitialized) scheduleSuggestions() } }
         Thread { EmojiIndex.get(this) }.start()   // the emoji keyboard opens instantly
         loadTextReplacements()
@@ -243,7 +240,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        if (personalOn) PersonalLM.flushAsync(this)
         stopStallWatch(); KBLog.flush(); super.onFinishInputView(finishingInput)
     }
 
@@ -265,7 +261,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
     override fun onWindowHidden() {
         super.onWindowHidden()
         shown = false
-        if (personalOn) PersonalLM.flushAsync(this)
         SuggestLM.coolDown()
     }
 
@@ -307,7 +302,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         suggestionsOn = b(Settings.SUGGESTIONS)
         autoCorrectOn = b(Settings.AUTO_CORRECT)
         otpOn = b(Settings.OTP_FROM_SMS)
-        personalOn = b(Settings.PERSONAL_LEARNING)
         KeyboardView.barOn = suggestionsOn || autoCorrectOn || otpOn
         Diag.on = b(Settings.DIAGNOSTICS)
         keyboard.diagnostics = if (Diag.on) str(R.string.diag_hint) else null
@@ -452,7 +446,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         if (Diag.on) KBLog.add("reset: text changed outside the keyboard (cursor moved, or the app changed it)")
         driver.resetContext()
         clearWord()
-        if (personalOn) PersonalLM.shared.cancelTransientState()
         lastCorrection = null; keepWord = null
         recentContexts.clear(); recentPositions.clear()
         readContext()
@@ -484,12 +477,7 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
                 lastCorrection = null
                 if (c in listOf(".", ",", "?", "!") && wordPrefix.isNotEmpty() && autoCorrectAtBreak(c)) {   // "dont?" → "don't?"
                     if (c != ",") updateAutoShift(lastContext ?: "")
-                    if (personalOn && c in listOf(".", "?", "!")) PersonalLM.shared.flushPendingWord()
                     return
-                }
-                if (personalOn && correctsHere && c in listOf(".", ",", "?", "!") && shownWord.isNotEmpty()) {
-                    PersonalLM.shared.onWordBoundary(shownWord, wordPrefix.toString(), driver.language == 1, beforeWord)
-                    if (c != ",") PersonalLM.shared.flushPendingWord()
                 }
                 val ch = c[0]
                 if (ch.isLetter() && ch.code < 128 && wordPrefix.length < 30) {
@@ -507,23 +495,11 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
             }
             KeyKind.Space -> {
                 val ended = (lastContext ?: "").lastOrNull()?.let { it in ".!?" } ?: false
-                val typedBeforeSpace = wordPrefix.toString()
-                val shownBeforeSpace = shownWord
-                val beforeBeforeSpace = beforeWord
-                if (!autoCorrectAtBreak()) {
-                    if (personalOn && correctsHere && shownBeforeSpace.isNotEmpty()) {
-                        PersonalLM.shared.onWordBoundary(shownBeforeSpace, typedBeforeSpace, driver.language == 1, beforeBeforeSpace)
-                    }
-                    spaceKey()
-                }
+                if (!autoCorrectAtBreak()) spaceKey()
                 clearWord()
                 if (ended) nudgeSoon()   // a sentence's end: a quiet moment
             }
             KeyKind.Return -> {
-                if (personalOn && correctsHere && shownWord.isNotEmpty()) {
-                    PersonalLM.shared.onWordBoundary(shownWord, wordPrefix.toString(), driver.language == 1, beforeWord)
-                }
-                if (personalOn) PersonalLM.shared.flushPendingWord()
                 clearWord()
                 // like space: a new line starts on ABC (Tony), with its capital
                 if (keyboard.layer == KeyboardView.Layer.NUMBERS || keyboard.layer == KeyboardView.Layer.SYMBOLS) keyboard.layer = KeyboardView.Layer.LETTERS
@@ -606,7 +582,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
     override fun keyboardCursorModeEnded() {
         driver.resetContext()
         clearWord()
-        if (personalOn) PersonalLM.shared.cancelTransientState()
         lastCorrection = null; keepWord = null
         readContext()
         updateAutoShift(lastContext ?: "")
@@ -644,19 +619,11 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         return true
     }
     private fun backspace() {
-        val before = lastContext ?: ""
-        if (personalOn && correctsHere) {
-            if (wordPrefix.isEmpty() && before.endsWith(" ")) {
-                val prev = before.trimEnd(' ').takeLastWhile { it.isLetter() || it == '\'' || it == '’' }
-                PersonalLM.shared.onBackspaceDeletedWord(prev, "")
-            } else if (wordPrefix.length == 1 && shownWord.isNotEmpty()) {
-                PersonalLM.shared.onBackspaceDeletedWord(shownWord, wordPrefix.toString())
-            }
-        }
         if (wordPrefix.isNotEmpty()) {   // every delete shortens the word, a held Delete too ("isnt", held back to "i", + t is "it")
             wordPrefix.setLength(wordPrefix.length - 1); wordXs.removeAt(wordXs.size - 1); wordYs.removeAt(wordYs.size - 1)
             wordCaps = minOf(wordCaps, wordPrefix.length)
         }
+        val before = lastContext ?: ""
         if (before.isNotEmpty() && wordPrefix.isEmpty() && !before.last().isLetterOrDigit()) {   // emoji, symbols: delete one grapheme, not one code unit
             val n = lastGraphemeLength(before)
             if (n > 1) { ic?.deleteSurroundingText(n, 0); driver.resetContext(); afterEdit(n, ""); return }
@@ -833,15 +800,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         if (autoCorrectOn && keepWord != typed) Contractions.fix(typedCased)?.let { c ->
             if (driver.language == 0 || Driver.wordScore(true, typed) < 10) { pendingFix = c to false; willCorrect = true }
         }
-        // PersonalLM: protect words the user kept/typed often, and apply learned typo & phrase corrections
-        if (personalOn && willCorrect && PersonalLM.shared.isProtectedWord(shownNow, typed)) {
-            willCorrect = false; pendingFix = null
-        }
-        if (personalOn && autoCorrectOn && wordCaps < 2 && keepWord != typed && !willCorrect) {
-            PersonalLM.shared.findCorrection(typed, shownNow, beforeWord)?.let { (fix, isVi) ->
-                pendingFix = cased(fix) to isVi; willCorrect = true
-            }
-        }
         if (autoCorrectOn && keepWord != typed) textReplacements[typed]?.let { r ->   // the user's own shortcuts win
             pendingFix = r to (driver.language == 1); willCorrect = true
         }
@@ -867,14 +825,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
             seen.add(t.lowercase()); cells.add(Suggestion(t))
         }
         pendingFix?.let { fix -> if (willCorrect && fix.first != shown && cells.drop(1).none { it.text == fix.first }) { seen.add(fix.first.lowercase()); cells.add(Suggestion(fix.first, highlighted = true)) } }   // "i" → "I" shows too
-        if (suggestionsOn && personalOn) {
-            for ((pf, _) in PersonalLM.shared.completions(typed, beforeWord, 2)) {
-                if (cells.size >= 3) break
-                val t = cased(pf)
-                if (t.lowercase() in seen) continue
-                seen.add(t.lowercase()); cells.add(Suggestion(t))
-            }
-        }
         if (suggestionsOn && lm != null) {
             // the system keyboard's way: while the letters start a word, ways to finish it come first
             val finishes = ArrayList(lm.completions(typed, beforeWord, 3))
@@ -910,26 +860,15 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
      *  Vietnamese from the Vietnamese model in Vietnamese mode, else the next-word table. */
     private fun nextWords(before: String): List<String> {
         val last = NextWords.lastWords(before).lastOrNull() ?: ""
-        val personal = if (personalOn) PersonalLM.shared.nextWords(before, 2) else emptyList()
         var out: List<String> = if (SuggestLM.readyEN && !SuggestLM.shared.isEmpty && (driver.language == 0 || (isEnglish(last, false) && SuggestLM.shared.id(last) != null)))
             SuggestLM.shared.nextWords(before, 3) else emptyList()
         if (out.isEmpty() && driver.language == 1 && SuggestLM.readyVI && !SuggestLM.vietnamese.isEmpty) out = SuggestLM.vietnamese.nextWords(before, 3)
         if (out.isEmpty() && SuggestLM.readyTable) out = NextWords.shared.predict(before)   // the table is a model file too: paged in once the keyboard is up
-        if (personal.isNotEmpty()) {
-            val merged = ArrayList<String>(3)
-            val seen = HashSet<String>()
-            for (w in personal + out) {
-                if (merged.size >= 3) break
-                if (seen.add(w.lowercase())) merged.add(w)
-            }
-            out = merged
-        }
         if (keyboard.shift == KeyboardView.Shift.ON) out = out.map { it.substring(0, 1).uppercase() + it.substring(1) }   // a sentence start
         return out.take(3)
     }
 
     private fun insertNextWord(w: String) {
-        if (personalOn && correctsHere) PersonalLM.shared.onWordBoundary(w, w, driver.language == 1, lastContext ?: "")
         val text = "$w "
         ic?.commitText(text, 1)
         driver.resetContext()
@@ -967,8 +906,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
 
     private fun replaceWord(word: String, vietnamese: Boolean, recordUndo: Boolean, end: String = " ") {
         val old = shownWord
-        val typedRaw = wordPrefix.toString()
-        val beforeText = beforeWord
         val insert = word + end
         val c = ic
         c?.beginBatchEdit(); if (old.isNotEmpty()) c?.deleteSurroundingText(old.length, 0); c?.commitText(insert, 1); c?.endBatchEdit()
@@ -976,11 +913,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         driver.resetContext()
         if ((driver.language == 1) != vietnamese && driver.autoSwitch) { driver.language = if (vietnamese) 1 else 0; nudges.autoSwitched(); saveLanguage(); refresh() }
         lastCorrection = if (recordUndo) old to insert else null
-        if (recordUndo) lastTypedRawForUndo = typedRaw
-        if (personalOn && correctsHere) {
-            if (recordUndo) PersonalLM.shared.onAutoCorrectApplied(typedRaw, old, word, vietnamese, beforeText)
-            else PersonalLM.shared.onWordBoundary(word, typedRaw, vietnamese, beforeText)
-        }
         lastSpace = if (end == " ") now else 0.0
         clearWord()
         afterEdit(old.length, insert)
@@ -991,12 +923,10 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         val c = lastCorrection
         if (c == null || (lastContext ?: "").endsWith(c.second).not()) { lastCorrection = null; return false }
         lastCorrection = null
-        val beforeUndo = (lastContext ?: "").dropLast(c.second.length)
         val conn = ic
         conn?.beginBatchEdit(); conn?.deleteSurroundingText(c.second.length, 0); conn?.commitText(c.first, 1); conn?.endBatchEdit()
         driver.resetContext()
         keepWord = c.first.lowercase()
-        if (personalOn && correctsHere) PersonalLM.shared.recordExplicitKeep(c.first, lastTypedRawForUndo, driver.language == 1, beforeUndo)
         clearWord()
         afterEdit(c.second.length, c.first)
         return true
@@ -1019,9 +949,6 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         lastCorrection = null
         if (cell.quoted || cell.text == shownWord) {
             // keep what was typed: a space, and don't correct it
-            if (personalOn && correctsHere && shownWord.isNotEmpty()) {
-                PersonalLM.shared.recordExplicitKeep(shownWord, wordPrefix.toString(), driver.language == 1, beforeWord)
-            }
             keepWord = wordPrefix.toString().lowercase()
             willCorrect = false
             spaceKey(); clearWord()

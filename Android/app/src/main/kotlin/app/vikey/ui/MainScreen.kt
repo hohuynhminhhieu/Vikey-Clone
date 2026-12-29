@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.UnfoldMore
@@ -50,7 +49,6 @@ import app.vikey.KeyboardStatus
 import app.vikey.R
 import app.vikey.ime.KBLog
 import app.vikey.ime.KeyHaptics
-import app.vikey.ime.PersonalLM
 import app.vikey.ime.Settings
 import app.vikey.update.UpdateChecker
 import java.io.File
@@ -75,7 +73,6 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
     var hapticStrength by remember { mutableStateOf(prefs.getInt(Settings.HAPTIC_STRENGTH, Settings.DEFAULT_HAPTIC_STRENGTH)) }
     var otpSms by remember { pref(Settings.OTP_FROM_SMS) }
     var otpDenied by remember { mutableStateOf(false) }
-    var personalLearn by remember { pref(Settings.PERSONAL_LEARNING) }
     var autoUpdate by remember { pref(Settings.AUTO_CHECK_UPDATES) }
     var updateChecking by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
@@ -116,9 +113,6 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
             }
         }
     }
-    var learnStats by remember { mutableStateOf(run { PersonalLM.loadSync(ctx); PersonalLM.shared.stats() }) }
-    var showManageLearn by remember { mutableStateOf(false) }
-    var showClearLearn by remember { mutableStateOf(false) }
     var diagnostics by remember { pref(Settings.DIAGNOSTICS) }
     var suggestions by remember { pref(Settings.SUGGESTIONS) }
     var autoCorrect by remember { pref(Settings.AUTO_CORRECT) }
@@ -141,7 +135,6 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
     DisposableEffect(owner) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) {
             added = KeyboardStatus.isAdded(ctx); selected = KeyboardStatus.isSelected(ctx); logText = KBLog.read(ctx)
-            PersonalLM.loadSync(ctx); learnStats = PersonalLM.shared.stats()
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED) otpDenied = false
         } }
         owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
@@ -289,14 +282,6 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
             Card {
                 ToggleRow(R.string.suggestions, R.string.suggestions_tip, suggestions) { suggestions = it; save(Settings.SUGGESTIONS, it) }
                 ToggleRow(R.string.autocorrect, R.string.autocorrect_tip, autoCorrect) { autoCorrect = it; save(Settings.AUTO_CORRECT, it) }
-                ToggleRow(R.string.personal_learn, R.string.personal_learn_tip, personalLearn) { personalLearn = it; save(Settings.PERSONAL_LEARNING, it) }
-                if (personalLearn) {
-                    Text(stringResource(R.string.personal_stats, learnStats.first, learnStats.second, learnStats.third),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                    LinkRow(stringResource(R.string.personal_manage)) { PersonalLM.loadSync(ctx); learnStats = PersonalLM.shared.stats(); showManageLearn = true }
-                    LinkRow(stringResource(R.string.personal_clear), color = MaterialTheme.colorScheme.error) { showClearLearn = true }
-                }
                 ToggleRow(R.string.autocap, R.string.autocap_tip, autoCap) { autoCap = it; save(Settings.AUTO_CAPITALIZE, it) }
                 ToggleRow(R.string.haptics, R.string.haptics_tip, haptics) { haptics = it; save(Settings.HAPTICS, it) }
                 if (haptics) {
@@ -404,92 +389,6 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
             }
             Footer(stringResource(R.string.footer))
         }
-    }
-
-    if (showClearLearn) {
-        AlertDialog(
-            onDismissRequest = { showClearLearn = false },
-            title = { Text(stringResource(R.string.personal_clear)) },
-            text = { Text(stringResource(R.string.personal_clear_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    PersonalLM.shared.clearAll()
-                    PersonalLM.flushAsync(ctx)
-                    learnStats = PersonalLM.shared.stats()
-                    showClearLearn = false
-                }) { Text(stringResource(R.string.personal_clear), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearLearn = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-    }
-
-    if (showManageLearn) {
-        var tab by remember { mutableStateOf(0) }
-        var rev by remember { mutableStateOf(0) }
-        val phrases = remember(rev) { PersonalLM.shared.topPhrases(40) }
-        val words = remember(rev) { PersonalLM.shared.topWords(40) }
-        val fixes = remember(rev) { PersonalLM.shared.topFixes(30) }
-        AlertDialog(
-            onDismissRequest = { showManageLearn = false },
-            title = { Text(stringResource(R.string.personal_manage)) },
-            text = {
-                Column(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
-                    TabRow(selectedTabIndex = tab) {
-                        Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(stringResource(R.string.personal_tab_phrases), maxLines = 1) })
-                        Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.personal_tab_words), maxLines = 1) })
-                        Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text(stringResource(R.string.personal_tab_fixes), maxLines = 1) })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    val empty = (tab == 0 && phrases.isEmpty()) || (tab == 1 && words.isEmpty()) || (tab == 2 && fixes.isEmpty())
-                    if (empty) {
-                        Text(stringResource(R.string.personal_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
-                    } else {
-                        LazyColumn(Modifier.fillMaxWidth()) {
-                            when (tab) {
-                                0 -> items(phrases.size) { i ->
-                                    val (p, cnt) = phrases[i]
-                                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(p, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                        Text("×$cnt", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        IconButton(onClick = {
-                                            PersonalLM.shared.removePhrase(p); PersonalLM.flushAsync(ctx); learnStats = PersonalLM.shared.stats(); rev++
-                                        }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp)) }
-                                    }
-                                    HorizontalDivider()
-                                }
-                                1 -> items(words.size) { i ->
-                                    val (w, cnt) = words[i]
-                                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(w, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                        Text("×$cnt", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        IconButton(onClick = {
-                                            PersonalLM.shared.removeWord(w); PersonalLM.flushAsync(ctx); learnStats = PersonalLM.shared.stats(); rev++
-                                        }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp)) }
-                                    }
-                                    HorizontalDivider()
-                                }
-                                else -> items(fixes.size) { i ->
-                                    val (from, to, cnt) = fixes[i]
-                                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("$from → $to", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                        Text("×$cnt", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        IconButton(onClick = {
-                                            PersonalLM.shared.removeFix(from); PersonalLM.flushAsync(ctx); learnStats = PersonalLM.shared.stats(); rev++
-                                        }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp)) }
-                                    }
-                                    HorizontalDivider()
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showManageLearn = false }) { Text(stringResource(R.string.close)) }
-            },
-        )
     }
 }
 
