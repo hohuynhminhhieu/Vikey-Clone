@@ -21,7 +21,7 @@ object UpdateChecker {
     const val REPO_WEB = "https://github.com/$REPO_OWNER/$REPO_NAME"
     const val RELEASES_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val RELEASES_WEB = "$REPO_WEB/releases"
-    const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    const val AUTO_CHECK_INTERVAL_MS = 60L * 1000L
 
     data class ReleaseInfo(
         val version: String,
@@ -30,6 +30,7 @@ object UpdateChecker {
         val notes: String,
         val apkUrl: String?,
         val apkName: String?,
+        val apkSizeBytes: Long = 0L,
         val htmlUrl: String,
     )
 
@@ -67,6 +68,7 @@ object UpdateChecker {
 
         var apkUrl: String? = null
         var apkName: String? = null
+        var apkSizeBytes = 0L
         val assetsIdx = findKeyValueStart(json, "assets", topLevelOnly = true)
         if (assetsIdx >= 0) {
             val assetsSlice = extractBracketBlock(json, assetsIdx, '[', ']')
@@ -81,13 +83,14 @@ object UpdateChecker {
                     if (url != null && (url.endsWith(".apk", ignoreCase = true) || assetName?.endsWith(".apk", ignoreCase = true) == true)) {
                         apkUrl = url
                         apkName = assetName ?: url.substringAfterLast('/')
+                        apkSizeBytes = extractTopLevelLong(obj, "size") ?: 0L
                         break
                     }
                     pos = objStart + obj.length
                 }
             }
         }
-        return ReleaseInfo(version, tagName, name, notes, apkUrl, apkName, htmlUrl)
+        return ReleaseInfo(version, tagName, name, notes, apkUrl, apkName, apkSizeBytes, htmlUrl)
     }
 
     fun checkLatest(currentVersion: String): CheckResult {
@@ -114,11 +117,19 @@ object UpdateChecker {
         }
     }
 
-    /** Downloads the release APK into cacheDir/updates/ with 0..100 progress updates. */
-    fun downloadApk(ctx: Context, apkUrl: String, fileName: String, onProgress: (Int) -> Unit): File {
+    /** Downloads the release APK into cacheDir/updates/ with live (downloadedBytes, totalBytes, percent) progress. */
+    fun downloadApk(
+        ctx: Context,
+        apkUrl: String,
+        fileName: String,
+        expectedSize: Long = 0L,
+        onProgress: (Long, Long, Int) -> Unit,
+    ): File {
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "Vikey-update.apk" }
         val out = File(dir, safeName)
+        // Clean stale cached APKs from older versions
+        dir.listFiles()?.forEach { f -> if (f.name != safeName) f.delete() }
         val tmp = File(dir, "$safeName.part")
         var currentUrl = apkUrl
         var redirects = 0
@@ -142,30 +153,37 @@ object UpdateChecker {
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
                 break
             }
-            val total = conn!!.contentLengthLong
+            val total = conn!!.contentLengthLong.takeIf { it > 0L } ?: expectedSize
             var readTotal = 0L
             var lastPct = -1
+            var lastReportMs = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(tmp).use { fos ->
-                    val buf = ByteArray(16 * 1024)
+                    val buf = ByteArray(32 * 1024)
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
                         fos.write(buf, 0, n)
                         readTotal += n
-                        if (total > 0) {
-                            val pct = ((readTotal * 100L) / total).toInt().coerceIn(0, 100)
-                            if (pct != lastPct) { lastPct = pct; onProgress(pct) }
+                        val now = System.currentTimeMillis()
+                        val pct = if (total > 0L) ((readTotal * 100L) / total).toInt().coerceIn(0, 100) else 0
+                        if (pct != lastPct || now - lastReportMs >= 200L) {
+                            lastPct = pct
+                            lastReportMs = now
+                            onProgress(readTotal, total, pct)
                         }
                     }
                 }
+            }
+            if (readTotal <= 0L || (total > 0L && readTotal < total)) {
+                throw IllegalStateException("Incomplete download ($readTotal / $total bytes)")
             }
             if (out.exists()) out.delete()
             if (!tmp.renameTo(out)) {
                 tmp.copyTo(out, overwrite = true)
                 tmp.delete()
             }
-            onProgress(100)
+            onProgress(readTotal, maxOf(total, readTotal), 100)
             return out
         } catch (e: Exception) {
             tmp.delete()
@@ -174,6 +192,9 @@ object UpdateChecker {
             conn?.disconnect()
         }
     }
+
+    fun canInstallPackages(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ctx.packageManager.canRequestPackageInstalls()
 
     /** Launches Android's system package installer for a downloaded APK (or prompts Unknown Sources permission). */
     fun installApk(ctx: Context, apkFile: File): Boolean {
@@ -238,6 +259,15 @@ object UpdateChecker {
         val vEnd = findStringEnd(json, vStart)
         if (vEnd < 0) return null
         return unescapeJsonString(json.substring(vStart + 1, vEnd))
+    }
+
+    private fun extractTopLevelLong(json: String, key: String): Long? {
+        val vStart = findKeyValueStart(json, key, topLevelOnly = true)
+        if (vStart < 0 || vStart >= json.length) return null
+        var i = vStart
+        while (i < json.length && json[i].isDigit()) i++
+        if (i == vStart) return null
+        return json.substring(vStart, i).toLongOrNull()
     }
 
     private fun findStringEnd(s: String, openQuote: Int): Int {

@@ -28,6 +28,7 @@ class UpdateCheckerTest {
                 },
                 {
                   "name": "Vikey-1.0.38-custom.apk",
+                  "size": 80043135,
                   "browser_download_url": "https://github.com/hohuynhminhhieu/Vikey-Clone/releases/download/v1.0.38/Vikey-1.0.38-custom.apk"
                 }
               ]
@@ -40,6 +41,7 @@ class UpdateCheckerTest {
         assertEquals("Vikey 1.0.38", info.name)
         assertTrue(info.notes.contains("Fix iOS layout"))
         assertEquals("Vikey-1.0.38-custom.apk", info.apkName)
+        assertEquals(80043135L, info.apkSizeBytes)
         assertEquals(
             "https://github.com/hohuynhminhhieu/Vikey-Clone/releases/download/v1.0.38/Vikey-1.0.38-custom.apk",
             info.apkUrl,

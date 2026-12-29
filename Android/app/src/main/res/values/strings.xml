@@ -68,10 +68,13 @@
     <string name="update_checking">Checking…</string>
     <string name="update_up_to_date">Up to date (v%1$s)</string>
     <string name="update_available_title">New update available: v%1$s</string>
+    <string name="update_now">Update now</string>
+    <string name="update_later">Later</string>
     <string name="update_download_install">Download &amp; install</string>
     <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_downloading_mb">Downloading… %1$d%% (%2$.1f / %3$.1f MB)</string>
     <string name="update_install_now">Install APK</string>
-    <string name="update_allow_install">Allow installing updates from Vikey, then tap Install APK again.</string>
+    <string name="update_allow_install">Allow installing updates from Vikey; installation will start automatically when you return.</string>
     <string name="update_open_github">Open GitHub</string>
     <string name="update_error">Update check failed: %1$s</string>
     <string name="version">Version</string>

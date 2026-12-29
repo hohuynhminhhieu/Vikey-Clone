@@ -76,10 +76,74 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
     var autoUpdate by remember { pref(Settings.AUTO_CHECK_UPDATES) }
     var updateChecking by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf<Int?>(null) }
+    var downloadBytesText by remember { mutableStateOf<String?>(null) }
     var downloadedApk by remember { mutableStateOf<File?>(null) }
+    var waitingInstallPerm by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    fun startDownloadAndInstall(rel: UpdateChecker.ReleaseInfo) {
+        val existing = downloadedApk
+        if (existing != null && existing.exists()) {
+            if (!UpdateChecker.installApk(ctx, existing)) {
+                waitingInstallPerm = true
+                updateStatus = ctx.getString(R.string.update_allow_install)
+            } else {
+                waitingInstallPerm = false
+            }
+            return
+        }
+        val url = rel.apkUrl
+        if (url == null) {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl)))
+            return
+        }
+        if (downloadProgress != null) return
+        downloadProgress = 0
+        downloadBytesText = ctx.getString(R.string.update_downloading, 0)
+        Thread {
+            try {
+                val f = UpdateChecker.downloadApk(
+                    ctx = ctx,
+                    apkUrl = url,
+                    fileName = rel.apkName ?: "Vikey-${rel.version}.apk",
+                    expectedSize = rel.apkSizeBytes,
+                ) { readBytes, totalBytes, pct ->
+                    mainHandler.post {
+                        downloadProgress = pct
+                        downloadBytesText = if (totalBytes > 0L) {
+                            ctx.getString(
+                                R.string.update_downloading_mb,
+                                pct,
+                                readBytes / (1024f * 1024f),
+                                totalBytes / (1024f * 1024f),
+                            )
+                        } else {
+                            ctx.getString(R.string.update_downloading, pct)
+                        }
+                    }
+                }
+                mainHandler.post {
+                    downloadProgress = null
+                    downloadBytesText = null
+                    downloadedApk = f
+                    if (!UpdateChecker.installApk(ctx, f)) {
+                        waitingInstallPerm = true
+                        updateStatus = ctx.getString(R.string.update_allow_install)
+                    } else {
+                        waitingInstallPerm = false
+                    }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    downloadProgress = null
+                    downloadBytesText = null
+                    updateStatus = ctx.getString(R.string.update_error, e.message ?: "Download failed")
+                }
+            }
+        }.start()
+    }
     fun runUpdateCheck(manual: Boolean) {
         if (updateChecking) return
         updateChecking = true
@@ -92,6 +156,7 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
                 when (res) {
                     is UpdateChecker.CheckResult.UpdateAvailable -> {
                         updateInfo = res.release
+                        showUpdateDialog = true
                         updateStatus = ctx.getString(R.string.update_available_title, res.release.version)
                     }
                     is UpdateChecker.CheckResult.UpToDate -> {
@@ -136,6 +201,12 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) {
             added = KeyboardStatus.isAdded(ctx); selected = KeyboardStatus.isSelected(ctx); logText = KBLog.read(ctx)
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED) otpDenied = false
+            // Auto-resume APK installation immediately after user grants "Install unknown apps" permission
+            val pending = downloadedApk
+            if (waitingInstallPerm && pending != null && pending.exists() && UpdateChecker.canInstallPackages(ctx)) {
+                waitingInstallPerm = false
+                UpdateChecker.installApk(ctx, pending)
+            }
         } }
         owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
     }
@@ -177,40 +248,12 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
                             Spacer(Modifier.height(10.dp))
                             LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(4.dp))
-                            Text(stringResource(R.string.update_downloading, pct), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(downloadBytesText ?: stringResource(R.string.update_downloading, pct), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val apkFile = downloadedApk
-                            if (apkFile != null && apkFile.exists()) {
-                                Button(onClick = {
-                                    if (!UpdateChecker.installApk(ctx, apkFile)) {
-                                        updateStatus = ctx.getString(R.string.update_allow_install)
-                                    }
-                                }) { Text(stringResource(R.string.update_install_now)) }
-                            } else if (rel.apkUrl != null) {
-                                Button(enabled = downloadProgress == null, onClick = {
-                                    downloadProgress = 0
-                                    Thread {
-                                        try {
-                                            val f = UpdateChecker.downloadApk(ctx, rel.apkUrl, rel.apkName ?: "Vikey-${rel.version}.apk") { pct ->
-                                                mainHandler.post { downloadProgress = pct }
-                                            }
-                                            mainHandler.post {
-                                                downloadProgress = null
-                                                downloadedApk = f
-                                                if (!UpdateChecker.installApk(ctx, f)) {
-                                                    updateStatus = ctx.getString(R.string.update_allow_install)
-                                                }
-                                            }
-                                        } catch (e: Exception) {
-                                            mainHandler.post {
-                                                downloadProgress = null
-                                                updateStatus = ctx.getString(R.string.update_error, e.message ?: "Download failed")
-                                            }
-                                        }
-                                    }.start()
-                                }) { Text(stringResource(R.string.update_download_install)) }
+                            Button(enabled = downloadProgress == null, onClick = { startDownloadAndInstall(rel) }) {
+                                Text(stringResource(if (downloadedApk?.exists() == true) R.string.update_install_now else R.string.update_now))
                             }
                             OutlinedButton(onClick = {
                                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl)))
@@ -366,9 +409,11 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
                 LinkRow(stringResource(R.string.acknowledgements), onClick = onAcknowledgements)
                 LinkRow(stringResource(R.string.send_feedback)) { openFeedback(ctx) }
                 ToggleRow(R.string.auto_update, R.string.auto_update_tip, autoUpdate) { autoUpdate = it; save(Settings.AUTO_CHECK_UPDATES, it) }
-                Row(Modifier.fillMaxWidth().clickable(enabled = !updateChecking) { runUpdateCheck(manual = true) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable(enabled = !updateChecking) {
+                    if (updateInfo != null) showUpdateDialog = true else runUpdateCheck(manual = true)
+                }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.check_updates), color = brand)
+                        Text(stringResource(if (updateInfo != null) R.string.update_now else R.string.check_updates), color = brand, fontWeight = if (updateInfo != null) FontWeight.SemiBold else FontWeight.Normal)
                         updateStatus?.let { st ->
                             Spacer(Modifier.height(2.dp))
                             Text(st, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -389,6 +434,41 @@ fun MainScreen(onReviewOnboarding: () -> Unit, onAcknowledgements: () -> Unit) {
             }
             Footer(stringResource(R.string.footer))
         }
+    }
+
+    val dialogRel = updateInfo
+    if (showUpdateDialog && dialogRel != null) {
+        AlertDialog(
+            onDismissRequest = { if (downloadProgress == null) showUpdateDialog = false },
+            title = { Text(stringResource(R.string.update_available_title, dialogRel.version)) },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    if (dialogRel.notes.isNotEmpty()) {
+                        Text(dialogRel.notes.take(400), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    downloadProgress?.let { pct ->
+                        LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        Text(downloadBytesText ?: stringResource(R.string.update_downloading, pct), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (waitingInstallPerm) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(stringResource(R.string.update_allow_install), style = MaterialTheme.typography.bodySmall, color = brand)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(enabled = downloadProgress == null, onClick = { startDownloadAndInstall(dialogRel) }) {
+                    Text(stringResource(if (downloadedApk?.exists() == true) R.string.update_install_now else R.string.update_now))
+                }
+            },
+            dismissButton = {
+                if (downloadProgress == null) {
+                    TextButton(onClick = { showUpdateDialog = false }) { Text(stringResource(R.string.update_later)) }
+                }
+            },
+        )
     }
 }
 

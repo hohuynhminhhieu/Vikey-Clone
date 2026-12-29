@@ -66,10 +66,13 @@
     <string name="update_checking">Đang kiểm tra…</string>
     <string name="update_up_to_date">Đang dùng bản mới nhất (v%1$s)</string>
     <string name="update_available_title">Có bản cập nhật mới: v%1$s</string>
+    <string name="update_now">Cập nhật ngay</string>
+    <string name="update_later">Để sau</string>
     <string name="update_download_install">Tải &amp; cài đặt</string>
     <string name="update_downloading">Đang tải… %1$d%%</string>
+    <string name="update_downloading_mb">Đang tải… %1$d%% (%2$.1f / %3$.1f MB)</string>
     <string name="update_install_now">Cài đặt APK</string>
-    <string name="update_allow_install">Hãy bật cho phép cài ứng dụng từ Vikey, sau đó nhấn Cài đặt APK lại.</string>
+    <string name="update_allow_install">Hãy bật cho phép cài ứng dụng từ Vikey; bộ cài sẽ tự động mở ngay khi bạn quay lại.</string>
     <string name="update_open_github">Mở GitHub</string>
     <string name="update_error">Không thể kiểm tra cập nhật: %1$s</string>
     <string name="version">Phiên bản</string>
