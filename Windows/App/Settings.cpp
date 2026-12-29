@@ -391,7 +391,7 @@ static void destroyChildren(HWND h) { std::vector<HWND> kids; for (HWND c = GetW
 // Emoji, Loại trừ) and the selected tab's settings in rounded groups. The window fits each tab and reopens on the last
 // one ("MainWindowTab"); taller than the screen (a long list of excluded apps), it stops at the screen's edge and the
 // page scrolls (#51).
-enum { C_SEG = 200, C_HOTKEY, C_BEEP, C_AUTO, C_PAUSE, C_SMART, C_SITE, C_MARK, C_SPELL, C_RESTORE, C_LOGIN, C_UPDATE, C_LOGKEYS, C_EMOJI, C_EMOJIKEY, C_FEEDBACK, C_STYLE,
+enum { C_SEG = 200, C_HOTKEY, C_BEEP, C_AUTO, C_PAUSE, C_SMART, C_SITE, C_MARK, C_SPELL, C_RESTORE, C_LOGIN, C_LOGKEYS, C_EMOJI, C_EMOJIKEY, C_FEEDBACK, C_STYLE,
        C_TEEN, C_TABS, C_EXCL_ADD, C_EXCL_DEFAULTS,
        L_REFRESH = 300, L_OPEN, L_CLEAR, A_LINK = 400, O_BACK = 500, O_NEXT, O_REC, O_BEEP, O_EMOJI, O_EMOJIKEY, O_EDIT = 520, C_EXCL_REMOVE = 600 };
 static const UINT WM_REBUILD = WM_APP + 20;
@@ -598,7 +598,6 @@ static void buildMain(bool keepScroll = true) {
         endGroup();
         beginGroup(nullptr);
         toggleRow(L"Mở Vikey khi đăng nhập", L"Tự mở Vikey mỗi khi bạn đăng nhập vào Windows.", C_LOGIN, prefs::launchAtLogin());
-        toggleRow(L"Tự động cập nhật", L"Mỗi ngày Vikey kiểm tra bản mới trên vikey.app, tự tải về và cài khi bạn thoát Vikey hoặc tắt máy.", C_UPDATE, prefs::getInt(L"AutoUpdate", 1) != 0);
         { HWND fb = row(L"Góp ý", L"Báo lỗi hoặc góp ý cho Vikey: mở trang vikey.app/feedback trong trình duyệt.", L"VikeyButton", C_FEEDBACK, 120, 26, WS_TABSTOP);
           SetWindowTextW(fb, L"Gửi góp ý…"); setBg(fb, GROUP); }
         endGroup();
@@ -699,7 +698,6 @@ static LRESULT CALLBACK mainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (on && sameKeys(prefs::getInt(L"EmojiHotkey", 0), currentHotkey())) prefs::setInt(L"EmojiHotkey", 0);   // a collision left from before: record it again
             prefs::setInt(L"EmojiPicker", on); core::reloadSettings(); emoji::settingsChanged(); afterHotkeyChange(); break; }
         case C_LOGIN: prefs::setLaunchAtLogin(toggleOn(c)); setToggle(c, prefs::launchAtLogin()); break;
-        case C_UPDATE: prefs::setInt(L"AutoUpdate", toggleOn(c)); break;
         case C_FEEDBACK: ShellExecuteW(nullptr, L"open", L"https://vikey.app/feedback?platform=windows&v=" VIKEY_VERSION_W, nullptr, nullptr, SW_SHOWNORMAL); break;
         case C_EXCL_ADD: findRunningApps(); break;
         case C_EXCL_DEFAULTS: excluded::resetToDefaults(); excludedChanged(); break;

@@ -33,4 +33,6 @@ Android/.gradle/
 Android/app/build/
 Android/app/.cxx/
 *.apk
+Vikey-*-Setup.exe
+Vikey-*-portable.zip
 graphify-out/

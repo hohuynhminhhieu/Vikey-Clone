@@ -351,7 +351,7 @@ static GtkWidget* generalTab() {
     // IBus starts Vikey with the session while it is an input source: the switch shows that (set it up in the guide)
     _loginSw = gtk_switch_new(); gtk_widget_set_valign(_loginSw, GTK_ALIGN_CENTER); gtk_widget_set_sensitive(_loginSw, FALSE);
     GtkWidget* lr = row(g2, "Mở Vikey khi đăng nhập", "IBus tự mở Vikey mỗi khi bạn đăng nhập, khi Vikey có trong Cài đặt › Bàn phím › Nguồn nhập."); adw_action_row_add_suffix(ADW_ACTION_ROW(lr), _loginSw);
-    switchRow(g2, "Tự động cập nhật", "Mỗi ngày Vikey kiểm tra bản mới trên vikey.app và báo cho bạn khi có. Bản mới cài bằng gói .deb/.rpm từ vikey.app.", "AutoUpdate", 1);
+    // Auto-update from vikey.app removed in Vikey-Clone
     switchRow(g2, "Tự gửi báo cáo lỗi", "Khi Vikey bị thoát đột ngột, tự gửi báo cáo lỗi lần mở sau mà không hỏi. Báo cáo chỉ có thông tin kỹ thuật: vị trí lỗi trong mã, phiên bản Vikey và Linux. Không có chữ bạn đã gõ.", "CrashReportsAuto", 0);
     GtkWidget* fb = row(g2, "Góp ý", "Báo lỗi hoặc góp ý cho Vikey: mở trang vikey.app/feedback trong trình duyệt.");   // same row as the Mac's
     GtkWidget* fbBtn = gtk_button_new_with_label("Gửi góp ý…"); gtk_widget_set_valign(fbBtn, GTK_ALIGN_CENTER);
@@ -599,51 +599,6 @@ static void buildAbout(GtkApplication* app) {
     presentAlone(app, d);
 }
 
-// ---- update check ----------------------------------------------------------------------------------------------
-// vikey.app/release.json has the Linux version under "linux"; the package manager installs (.deb/.rpm from the site).
-static std::string fetchRelease() {
-    const char* url = getenv("VIKEY_RELEASE_URL"); if (!url || !*url) url = "https://vikey.app/release.json";   // override for tests
-    gchar* argv[] = {(gchar*)"curl", (gchar*)"-fsSL", (gchar*)"--max-time", (gchar*)"15", (gchar*)url, nullptr};
-    gchar* out = nullptr; gint status = 0;
-    if (!g_spawn_sync(nullptr, argv, nullptr, (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &out, nullptr, &status, nullptr) || status != 0) { g_free(out); return ""; }
-    std::string s = out ? out : ""; g_free(out);
-    size_t p = s.find("\"linux\""); if (p == std::string::npos) return "";
-    p = s.find("\"version\"", p); if (p == std::string::npos) return "";
-    p = s.find('"', s.find(':', p)); size_t e = s.find('"', p + 1); if (p == std::string::npos || e == std::string::npos) return "";
-    return s.substr(p + 1, e - p - 1);
-}
-static bool newer(const std::string& a, const std::string& b) {   // a > b, dotted numbers
-    size_t i = 0, j = 0;
-    while (i < a.size() || j < b.size()) {
-        long x = strtol(a.c_str() + i, nullptr, 10), y = strtol(b.c_str() + j, nullptr, 10);
-        if (x != y) return x > y;
-        i = a.find('.', i); j = b.find('.', j); i = i == std::string::npos ? a.size() : i + 1; j = j == std::string::npos ? b.size() : j + 1;
-    }
-    return false;
-}
-static const char* kDownload = "https://vikey.app/download#linux";
-void checkUpdate(GtkApplication* app, bool quiet) {
-    std::string latest = fetchRelease();
-    if (quiet) {   // the engine's daily check: a notification only when there is a newer version
-        if (latest.empty() || !newer(latest, VIKEY_VERSION)) return;
-        std::string title = "Vikey " + latest + " đã có", body = std::string("Bạn đang dùng bản ") + VIKEY_VERSION + ".";
-        gchar* argv[] = {(gchar*)"notify-send", (gchar*)"-a", (gchar*)"Vikey", (gchar*)"-i", (gchar*)"vikey", (gchar*)"-A", (gchar*)"open=Tải về", (gchar*)title.c_str(), (gchar*)body.c_str(), nullptr};
-        gchar* out = nullptr;
-        if (g_spawn_sync(nullptr, argv, nullptr, (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, &out, nullptr, nullptr, nullptr) && out && g_str_has_prefix(out, "open")) openUri(kDownload);
-        g_free(out); return;
-    }
-    AdwDialog* d;
-    if (latest.empty()) d = adw_alert_dialog_new("Không kiểm tra được cập nhật", "Hãy kiểm tra kết nối mạng rồi thử lại.");
-    else if (newer(latest, VIKEY_VERSION)) d = adw_alert_dialog_new(("Vikey " + latest + " đã có").c_str(), (std::string("Bạn đang dùng bản ") + VIKEY_VERSION + ".").c_str());
-    else d = adw_alert_dialog_new("Đã là bản mới nhất", (std::string("Vikey ") + VIKEY_VERSION + ".").c_str());
-    if (!latest.empty() && newer(latest, VIKEY_VERSION)) {
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(d), "later", "Để sau", "download", "Tải về", nullptr);
-        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(d), "download", ADW_RESPONSE_SUGGESTED); adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(d), "download");
-        g_signal_connect(d, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* r, gpointer) { if (!strcmp(r, "download")) openUri(kDownload); }), nullptr);
-    } else adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(d), "ok", "OK", nullptr);
-    presentAlone(app, d);
-}
-
 // ---- entry ------------------------------------------------------------------------------------------------------
 static std::string _mode; static bool _quiet = false, _dialog = false;
 static void onActivate(GtkApplication* app, gpointer) {
@@ -653,7 +608,6 @@ static void onActivate(GtkApplication* app, gpointer) {
     else if (_mode == "--acknowledgements") buildAcknowledgements(app);
     else if (_mode == "--guide") buildGuide(app, false);
     else if (_mode == "--emoji") buildEmoji(app);
-    else if (_mode == "--check-update") checkUpdate(app, _quiet);
     else if (_mode == "--crash-report") crashReport(app, _dialog);
     else if (!prefs::getInt("OnboardingDone", 0)) buildGuide(app, true);   // first run: the guide, then this window
     else buildMain(app);
