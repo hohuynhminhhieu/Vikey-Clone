@@ -2383,10 +2383,8 @@ void vKeyHandleEvent(const vKeyEvent& event,
                     int first = -1;                                  //the press that set the tone
                     for (int x = _stateIndex - 2; x >= 0; x--)
                         if ((KeyStates[x] & CHAR_MASK) == data) { first = x; break; }
-                    // Never keep both presses mid-word when undoing a tone key to switch VI -> EN:
-                    // the first press was the Telex tone, and the second press cancels it without jumping +1 char.
-                    // Known doubled-letter English words (boss, error, coffee, dessert) are still restored at word break.
-                    bool both = false;
+                    char raw[AS_KEY_LEN];
+                    bool both = first < 0 || (asRawWord(KeyStates, _stateIndex, raw) && asEnglishScore(raw) != AS_MISSING);
                     hBPC = _index;
                     hNCC = 0;
                     for (int x = _stateIndex - 2; x >= 0; x--)
@@ -2458,9 +2456,9 @@ bool vAutoSwitchFixDoubledKey(const Uint32* keys, const int& count) {
     int fixedCount;
     if (_asDoubleBoth && !enFull && enSingle) { fixed = single; fixedCount = m; }            //"mixx" -> "mix"
     else if (!_asDoubleBoth &&
-             (enFull || (count > 0 && !enSingle && (!asFewCapitals(full, total) ||
-                                                    asHasInternalCapital(full, total) ||
-                                                    asHasLiteralWordShape(full, total, false))))) {
+             (enFull || ((count > 0 || _asDoubleFirst != n - 2) && !enSingle && (!asFewCapitals(full, total) ||
+                                                                                  asHasInternalCapital(full, total) ||
+                                                                                  asHasLiteralWordShape(full, total, false))))) {
         // Keep a recognized literal even when deleting the key also spells
         // an English word. For unknown words require structural evidence.
         // This path already undid a doubled key into English; retain case

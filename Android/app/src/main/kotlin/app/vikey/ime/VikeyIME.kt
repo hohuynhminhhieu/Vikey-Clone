@@ -668,6 +668,7 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
                 wordPrefix.append(shown.lowercase())
                 while (wordXs.size > shown.length) { wordXs.removeAt(wordXs.size - 1); wordYs.removeAt(wordYs.size - 1) }
                 wordCaps = minOf(wordCaps, wordPrefix.length)
+                scheduleSuggestions()
             }
         }
     }
