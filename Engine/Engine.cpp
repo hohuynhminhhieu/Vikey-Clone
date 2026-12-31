@@ -2384,6 +2384,7 @@ void vKeyHandleEvent(const vKeyEvent& event,
                     for (int x = _stateIndex - 2; x >= 0; x--)
                         if ((KeyStates[x] & CHAR_MASK) == data) { first = x; break; }
                     char raw[AS_KEY_LEN];
+                    asInitLetters();
                     bool both = first < 0 || (asRawWord(KeyStates, _stateIndex, raw) && asEnglishScore(raw) != AS_MISSING);
                     hBPC = _index;
                     hNCC = 0;
