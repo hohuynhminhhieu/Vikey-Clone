@@ -28,6 +28,8 @@ static std::string type(const char* keys, bool scoreEachKey) {
 int main() {
     struct { const char* keys; const char* want; const char* why; bool scoreEachKey = false; } cases[] = {
         {"Terrible ", "Terrible ", "keep the capital when restoring a doubled tone key"},
+        {"beeff ", "beef ", "doubled tone key switching VI->EN never appends an extra f"},
+        {"myBeeff ", "myBeef ", "doubled final tone key on camelCase word never appends an extra f"},
         {"Terrible ", "Terrible ", "suggestion scoring after each letter keeps the capital", true},
         {"currentState ", "currentState ", "restore the full identifier at the boundary"},
         {"currentState <", "currentState", "first Backspace: only the space goes, the fix stays"},

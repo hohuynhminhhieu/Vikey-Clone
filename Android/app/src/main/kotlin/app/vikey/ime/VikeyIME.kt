@@ -659,6 +659,17 @@ class VikeyIME : InputMethodService(), KeyboardView.Listener, EmojiKeyboardView.
         Diag.edits += deletes + (if (insert.isEmpty()) 0 else 1)
         if (e.languageChanged) { saveLanguage(); refresh() }
         afterEdit(deletes, insert)
+        // After a doubled-key VI -> EN switch (e.g. "bề" + f -> "beef"), sync wordPrefix with shownWord so
+        // suggestions and auto-correct don't see the extra cancelled tone key ("beeff").
+        if (e.languageChanged && driver.language == 0 && wordPrefix.isNotEmpty()) {
+            val shown = shownWord
+            if (shown.isNotEmpty() && shown.length < wordPrefix.length && shown.all { it.isLetter() && it.code < 128 }) {
+                wordPrefix.setLength(0)
+                wordPrefix.append(shown.lowercase())
+                while (wordXs.size > shown.length) { wordXs.removeAt(wordXs.size - 1); wordYs.removeAt(wordYs.size - 1) }
+                wordCaps = minOf(wordCaps, wordPrefix.length)
+            }
+        }
     }
 
     private fun afterEdit(deleted: Int, inserted: String) {
